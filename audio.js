@@ -57,6 +57,9 @@
     count: t => tone(t, 440, .14, .3, 'square'), go: t => tone(t, 880, .4, .3, 'square'),
     win: t => [0, 4, 7, 4, 7, 12, 16].forEach((n, i) => tone(t + i * .11, hz(67 + n), .24, .2, 'square')),
     warn: t => [0, .2, .4].forEach(k => tone(t + k, 660, .16, .3, 'sawtooth', 500)),
+    swap: t => tone(t, 620, .06, .16, 'square', 820),
+    slurp: t => { for (let i = 0; i < 6; i++) tone(t + i * .06, 260 + i * 70, .07, .22, 'sine', 420 + i * 90); hiss(t, .4, .18, 1400, 3200); },
+    stack: t => { tone(t, 150, .12, .5, 'square', 70); hiss(t, .1, .35, 700); },
     pipe: t => tone(t, 180, .25, .3, 'sine', 900)
   };
   root.Sound = {

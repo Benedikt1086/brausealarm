@@ -2,7 +2,7 @@
    Der Vermittlungsdienst stellt nur den Kontakt her, gespielt wird möglichst direkt. */
 (function (root) {
   'use strict';
-  const PRE = 'brausealarm-v1-';
+  const PRE = 'brausealarm-v2-';
   const opt = () => root.BRAUSE_PEER ? Object.assign({ debug: 0 }, root.BRAUSE_PEER) : { debug: 0 };
   function code() {
     const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint8Array(8));

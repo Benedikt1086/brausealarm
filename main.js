@@ -1,7 +1,7 @@
 /* Brausealarm: Oberfläche, Eingabe, Darstellung und Raumsteuerung. */
 (function () {
   'use strict';
-  const { W, H, TPS, PH, MAPS, MAX_SEATS, at, walk, Game } = Sim;
+  const { ITEMS, W, H, TPS, PH, MAPS, MAX_SEATS, at, walk, Game } = Sim;
   const $ = id => document.getElementById(id);
   const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const keep = {
@@ -33,6 +33,11 @@
   }
   chips($('fruits'), i => { myChar = i; markChar(); }); markChar();
   chips($('fruits2'), i => { myChar = i; markChar(); if (role === 'host') G.pickChar(pid, i); sendInput(true); });
+  for (const [k, n, tx] of [['D', 'Mehr Dosen', 'eine Dose mehr gleichzeitig'], ['P', 'Mehr Druck', 'Schaum reicht weiter'], ['Z', 'Zucker', 'du läufst schneller'], ['S', 'Schirm', 'schützt vor einem Treffer'], ['E', 'Eis', 'bremst alle anderen kurz'],
+    ['B', 'Sprudelbombe', 'sammelbar: schießt durch mehrere Kisten'], ['L', 'Klebelimo', 'sammelbar: hinterlässt Pfützen, die bremsen'], ['H', 'Strohhalm', 'Taste E: fremde Dose vor dir leer saugen'], ['K', 'Kistenstapler', 'Taste E: Kiste hinter dich stellen']]) {
+    const li = document.createElement('li'), c = document.createElement('canvas'), d = document.createElement('div'), b = document.createElement('strong'); c.width = c.height = 88;
+    Art.item(c.getContext('2d'), 44, 44, 100, k, 0); b.textContent = n; d.append(b, tx); li.append(c, d); $('items').append(li);
+  }
   const linkCode = () => (/^#raum-([a-z0-9]{4,16})$/.exec(location.hash) || [])[1] || '';
   function homeMode() {
     const c = linkCode();
@@ -68,7 +73,7 @@
           if (who.get(c) !== k) return;
           G.join(k, clean(d.n) || 'Gast', d.ch | 0);
           if (Number.isInteger(d.ch)) G.pickChar(k, d.ch);
-          G.input(k, d.d | 0, d.b | 0);
+          G.input(k, d.d | 0, d.b | 0, d.u | 0, d.s | 0);
         },
         left(c) { const k = who.get(c); who.delete(c); if (G && k) G.leave(k); },
         warn: s => note(s), fail: s => { quit(); note(s); }
@@ -96,9 +101,9 @@
   /* Schnappschüsse kommen von einem anderen Rechner und werden deshalb geprüft */
   function valid(d) {
     const num = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
-    return d.v === 1 && Number.isFinite(d.q) && MAPS[d.m] && [0, 1, 2, 3, 4].includes(d.ph) && Number.isFinite(d.pt) && Number.isFinite(d.l) &&
+    return d.v === 2 && typeof d.z === 'string' && d.z.length === W * H && Number.isFinite(d.q) && MAPS[d.m] && [0, 1, 2, 3, 4].includes(d.ph) && Number.isFinite(d.pt) && Number.isFinite(d.l) &&
       typeof d.g === 'string' && d.g.length === W * H && typeof d.f === 'string' && d.f.length === W * H &&
-      Array.isArray(d.c) && d.c.length <= W * H && d.c.every(c => num(c, 4)) && Array.isArray(d.p) && d.p.length <= MAX_SEATS && d.p.every(p => num(p, 11)) &&
+      Array.isArray(d.c) && d.c.length <= W * H && d.c.every(c => num(c, 5)) && Array.isArray(d.p) && d.p.length <= MAX_SEATS && d.p.every(p => num(p, 14)) &&
       Array.isArray(d.s) && d.s.length <= MAX_SEATS && d.s.every(s => Array.isArray(s) && s.length === 5 && Art.CHARS[s[2]] && Number.isFinite(s[4])) && d.p.length <= d.s.length &&
       d.o && Number.isFinite(d.o.m) && Number.isFinite(d.o.b) && Number.isFinite(d.o.w);
   }
@@ -120,7 +125,7 @@
     while (acc >= 1) {
       acc--; n++;
       if (role === 'host') {
-        G.input(pid, dirNow(), puts); G.tick();
+        G.input(pid, dirNow(), puts, uses, sel); G.tick();
         const s = G.snap(); take(s);
         if (net && n % (s.ph === PH.LOBBY ? 10 : 2) === 0) net.send(s);
       } else if (role === 'guest' && n % 4 === 0) sendInput();
@@ -130,19 +135,38 @@
   let sent = '';
   function sendInput(force) {
     if (role !== 'guest' || !net) return;
-    const m = { k: pid, n: nick, ch: myChar, d: dirNow(), b: puts }, s = JSON.stringify(m);
+    const m = { k: pid, n: nick, ch: myChar, d: dirNow(), b: puts, u: uses, s: sel }, s = JSON.stringify(m);
     if (force || s !== sent || n % 8 === 0) { sent = s; net.send(m); }
   }
 
   /* ---------- Eingabe ---------- */
   const KEYS = { ArrowUp: 1, KeyW: 1, ArrowRight: 2, KeyD: 2, ArrowDown: 3, KeyS: 3, ArrowLeft: 4, KeyA: 4 };
-  let held = [], stick = 0, puts = 0;
+  let held = [], stick = 0, puts = 0, uses = 0, sel = 0;
+  const KINDS = ['Normal', 'Sprudel', 'Klebe'];
+  const mine = () => snap && snap.p[snap.s.findIndex(q => q[0] === pid)];
+  const stock = k => { const m = mine(); return !k ? Infinity : m ? m[k === 1 ? 11 : 13] : 0; };
+  function choose(k) { if (stock(k) > 0 && k !== sel) { sel = k; sendInput(); drawCans(); Sound.fx('swap'); } }
+  function cycle() { for (let i = 1; i < 3; i++) { const k = (sel + i) % 3; if (stock(k) > 0) return choose(k); } }
+  KINDS.forEach((n, k) => {
+    const b = document.createElement('button'), c = document.createElement('canvas'), t = document.createElement('span'); b.type = 'button'; c.width = 56; c.height = 60;
+    Art.can(c.getContext('2d'), 28, 29, 62, k === 2 ? '#fff3dc' : '#ff3f5c', 1, 0, k); b.append(c, t); b.onclick = () => { choose(k); b.blur(); }; $('cans').append(b);
+  });
+  function drawCans() {
+    [...$('cans').children].forEach((b, k) => {
+      const n = stock(k); b.disabled = !(n > 0); b.setAttribute('aria-pressed', sel === k); b.lastChild.textContent = `${k + 1} ${KINDS[k]}${k ? ' ×' + n : ''}`;
+    });
+    $('swap').textContent = KINDS[sel] + (sel ? ' ×' + stock(sel) : ''); $('swap').disabled = !(stock(1) > 0 || stock(2) > 0);
+  }
   const dirNow = () => shown === 'play' ? stick || held[held.length - 1] || 0 : 0;
   addEventListener('keydown', e => {
     if (shown !== 'play' || e.ctrlKey || e.metaKey || e.altKey) return;
     const d = KEYS[e.code];
+    const onButton = e.target.closest && e.target.closest('button');
     if (d) { e.preventDefault(); held = held.filter(x => x !== d); held.push(d); sendInput(); }
-    else if (e.code === 'Space') { if (e.target.closest && e.target.closest('button') && !$('panel').hidden) return; e.preventDefault(); if (!e.repeat) { puts++; sendInput(); } }
+    else if (e.code === 'KeyQ') { e.preventDefault(); if (!e.repeat) cycle(); }
+    else if (/^(Digit|Numpad)[123]$/.test(e.code)) { e.preventDefault(); choose(+e.code.slice(-1) - 1); }
+    else if (e.code === 'KeyE' || e.code === 'Enter') { if (e.code === 'Enter' && onButton) return; e.preventDefault(); if (!e.repeat) { uses++; sendInput(); } }
+    else if (e.code === 'Space') { if (onButton && !$('panel').hidden) return; e.preventDefault(); if (!e.repeat) { puts++; sendInput(); } }
     else if (e.code === 'KeyM' && !e.repeat) toggleSound();
   });
   addEventListener('keyup', e => {
@@ -160,7 +184,9 @@
   pad.onpointermove = e => { if (pad.hasPointerCapture(e.pointerId)) steer(e); };
   pad.onpointerup = pad.onpointercancel = () => { stick = 0; pad.dataset.d = 0; sendInput(); };
   $('fire').onpointerdown = e => { e.preventDefault(); puts++; sendInput(); };
-  for (const el of [pad, $('fire')]) el.oncontextmenu = e => e.preventDefault();
+  $('tool').onpointerdown = e => { e.preventDefault(); uses++; sendInput(); };
+  $('swap').onpointerdown = e => { e.preventDefault(); cycle(); };
+  for (const el of [pad, $('fire'), $('tool'), $('swap')]) el.oncontextmenu = e => e.preventDefault();
 
   function toggleSound() { Sound.start(); Sound.mute(Sound.on); keep.set('localStorage', 'still', Sound.on ? '' : '1'); soundLabel(); }
   function soundLabel() { document.querySelectorAll('.sound').forEach(b => { b.textContent = Sound.on ? 'Ton aus' : 'Ton an'; }); }
@@ -219,14 +245,14 @@
     if (s.ph === PH.LOBBY) { show('lobby'); drawLobby(); Sound.music(-1); view = null; $('panel').hidden = true; return; }
     if (shown !== 'play') { show('play'); hudSig = ''; }
     const fresh = !prev || prev.rd !== s.rd || prev.ph === PH.LOBBY || !view;
-    if (fresh) { view = { p: s.p.map(p => ({ x: p[0] / 100, y: p[1] / 100 })), c: [] }; outT = []; bits = []; Sound.music(s.m); }
-    s.L = { m: s.m, g: s.g, cans: s.c.map(c => ({ x: c[0], y: c[1] })) };
+    if (fresh) { view = { p: s.p.map(p => ({ x: p[0] / 100, y: p[1] / 100 })), c: [] }; outT = []; bits = []; sel = 0; Sound.music(s.m); }
+    s.L = { m: s.m, g: s.g, z: s.z, cans: s.c.map(c => ({ x: c[0], y: c[1] })) };
     s.F = Array.from(s.f, c => parseInt(c, 36) || 0);
     if (!fresh && prev.F) {
       let burst = false, pick = false;
       for (let i = 0; i < s.F.length; i++) {
         if (s.F[i] > prev.F[i]) { burst = true; spray(i, s.g[i] === 'x' && prev.g[i] === 'c'); }
-        if ('DPZSE'.includes(prev.g[i]) && s.g[i] === '.' && !s.F[i]) pick = true;
+        if (ITEMS.includes(prev.g[i]) && s.g[i] === '.' && !s.F[i]) pick = true;
       }
       if (burst) { Sound.fx('burst'); shake = calm ? 0 : .1; }
       if (pick) Sound.fx('pick');
@@ -234,6 +260,7 @@
       s.p.forEach((p, i) => {
         const o = prev.p[i]; if (!o) return;
         if (o[3] && !p[3]) { Sound.fx('out'); outT[i] = performance.now(); }
+        if (o[12] && !p[12] && p[3]) { Sound.fx(o[12] === 1 ? 'slurp' : 'stack'); if (o[12] === 1) spray(at(Math.round(p[0] / 100), Math.round(p[1] / 100)), false); }
         if (Math.hypot(p[0] - o[0], p[1] - o[1]) > 250) Sound.fx('pipe');
       });
       if (prev.l > 0 && s.l <= 0) Sound.fx('warn');
@@ -253,7 +280,7 @@
   function hud(s) {
     const t = Math.max(0, Math.ceil(s.l / TPS));
     $('time').textContent = s.l <= 0 ? 'Überdruck!' : Math.floor(t / 60) + ':' + String(t % 60).padStart(2, '0'); $('time').classList.toggle('hot', s.l <= 0);
-    const now = JSON.stringify([s.s, s.o.w, s.ph, s.w, s.rd, s.p.map(p => [p[3], p[5], p[6] > 0, p[8], p[9], p[10]])]);
+    const now = JSON.stringify([s.s, s.o.w, s.ph, s.w, s.rd, s.p.map(p => [p[3], p[5], p[6] > 0, p[8], p[9], p[10], p[11], p[12], p[13]])]);
     if (now === hudSig) return; hudSig = now;
     const box = $('hud'); box.replaceChildren();
     s.s.forEach((q, i) => {
@@ -265,7 +292,11 @@
       tx.append(nm, w); li.append(cv, tx); box.append(li);
     });
     const me = s.s.findIndex(q => q[0] === pid), m = s.p[me];
-    $('mine').textContent = m ? `Dosen ${m[8]}   Druck ${m[9]}   Tempo ${m[10] + 1}${m[5] ? '   Schirm' : ''}${m[6] > 0 ? '   Eingefroren!' : ''}` : 'Du schaust zu und bist beim nächsten Spiel dabei, wenn ein Platz frei ist.';
+    if (sel && !(stock(sel) > 0)) sel = 0; // Vorrat aufgebraucht
+    drawCans(); $('cans').hidden = !m;
+    const tool = m && m[3] ? ['', 'Strohhalm', 'Kiste'][m[12]] || '' : '';
+    $('tool').textContent = tool || 'Leer'; $('tool').disabled = !tool;
+    $('mine').textContent = m ? `Dosen ${m[8]}   Druck ${m[9]}   Tempo ${m[10] + 1}${m[5] ? '   Schirm' : ''}${tool ? '   ' + tool + (matchMedia('(pointer: coarse)').matches ? '' : ' (Taste E)') : ''}${m[6] > 0 ? '   Eingefroren!' : ''}` : 'Du schaust zu und bist beim nächsten Spiel dabei, wenn ein Platz frei ist.';
     const end = s.ph === PH.ROUND || s.ph === PH.MATCH; $('panel').hidden = !end;
     if (end) {
       const best = s.ph === PH.MATCH ? s.s.findIndex(q => q[4] >= s.o.w) : s.w, q = s.s[best];
@@ -326,17 +357,18 @@
     });
     const old = view.c; view.c = s.c.map(c => {
       const i = old.findIndex(o => o && o.o === c[3] && Math.abs(o.x - c[0]) + Math.abs(o.y - c[1]) < 1.3), o = i < 0 ? { x: c[0], y: c[1], o: c[3] } : old[i]; if (i >= 0) old[i] = null;
-      const q = 1 - Math.exp(-10 * dt); o.x += (c[0] - o.x) * q; o.y += (c[1] - o.y) * q; o.f = c[2]; return o;
+      const q = 1 - Math.exp(-10 * dt); o.x += (c[0] - o.x) * q; o.y += (c[1] - o.y) * q; o.f = c[2]; o.k = c[4]; return o;
     });
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(back, 0, 0);
     shake = Math.max(0, shake - dt * .5);
     g.translate(FR * T + Math.sin(t * 90) * shake * T * .5, FR * T + Math.cos(t * 77) * shake * T * .5);
     Art.belts(g, s.m, T, calm ? 0 : t);
+    Art.mud(g, s.z, T, calm ? 0 : t);
     const crates = y => { for (let x = 0; x < W; x++) { const i = at(x, y); if (M.s[i] === '#') sprite('k', x, y, s.m); else if (s.g[i] === 'c') sprite('c', x, y, s.m); } };
-    for (let i = 0; i < s.g.length; i++) if ('DPZSE'.includes(s.g[i])) Art.item(g, (i % W + .5) * T, (Math.floor(i / W) + .45) * T, T, s.g[i], t);
+    for (let i = 0; i < s.g.length; i++) if (ITEMS.includes(s.g[i])) Art.item(g, (i % W + .5) * T, (Math.floor(i / W) + .45) * T, T, s.g[i], t);
     for (let y = 0; y < H; y++) {
       crates(y);
-      for (const c of view.c) if (Math.round(c.y) === y) Art.can(g, (c.x + .5) * T, (c.y + .5) * T, T, c.o < 0 || !s.s[c.o] ? '#4a4458' : Art.CHARS[s.s[c.o][2]].d, c.f / Sim.FUSE, t);
+      for (const c of view.c) if (Math.round(c.y) === y) Art.can(g, (c.x + .5) * T, (c.y + .5) * T, T, c.o < 0 || !s.s[c.o] ? '#4a4458' : Art.CHARS[s.s[c.o][2]].d, c.f / Sim.FUSE, t, c.k);
       s.p.forEach((p, i) => {
         const v = view.p[i]; if (!p[3] || Math.round(v.y) !== y) return;
         if (p[7] > 0 && Math.floor(t * 12) % 2) return;

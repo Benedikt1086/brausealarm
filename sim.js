@@ -5,6 +5,10 @@
   const W = 15, H = 11, TPS = 30, MAX_SEATS = 4;
   const DX = [0, 0, 1, 0, -1], DY = [0, -1, 0, 1, 0]; // 0 steht, 1 hoch, 2 rechts, 3 runter, 4 links
   const FUSE = 72, SPRAY = 14, OVERTIME = 120 * TPS;
+  /* Extras: D Dosen, P Druck, Z Zucker, S Schirm, E Eis,
+     B Sprudelbombe, L Klebelimo (Vorrat, wählbar), H Strohhalm, K Kistenstapler (zweite Taste) */
+  const ITEMS = 'DPZSEBLHK', MUD = 180, STOCK = 5;
+  const LOOT = [['D', .11], ['P', .11], ['Z', .07], ['S', .035], ['E', .025], ['B', .045], ['L', .035], ['H', .04], ['K', .035]];
   const PH = { LOBBY: 0, READY: 1, PLAY: 2, ROUND: 3, MATCH: 4 };
 
   /* Zeichen: # Kessel, . Boden (evtl. Kiste), Leerzeichen freier Boden,
@@ -94,14 +98,14 @@
 
   /* Ein Zeitschritt Bewegung für eine Figur, inklusive Eis und Fließband */
   function walk(st, p, dir, dt) {
-    const tile = MAPS[st.m].s[at(Math.round(p.x), Math.round(p.y))];
+    const cell = at(Math.round(p.x), Math.round(p.y)), tile = MAPS[st.m].s[cell];
     let go = dir;
     if (tile === '~') {
       if (dir) p.glide = dir; else if (!p.grip) go = p.glide || 0; // Automaten tragen Profilsohlen
     }
     let moved = false;
     if (go) {
-      moved = move(st, p, go, speedOf(p) * (tile === '~' ? 1.15 : 1) * dt);
+      moved = move(st, p, go, speedOf(p) * (tile === '~' ? 1.15 : 1) * (+st.z[cell] ? 0.5 : 1) * dt);
       p.dir = go;
     }
     if (tile !== '~' || !moved) p.glide = tile === '~' ? p.glide && moved ? p.glide : 0 : 0;
@@ -119,7 +123,7 @@
       this.blank(0);
     }
     blank(m) {
-      this.m = m; this.g = Array(W * H).fill('.'); this.f = Array(W * H).fill(0);
+      this.m = m; this.g = Array(W * H).fill('.'); this.f = Array(W * H).fill(0); this.z = Array(W * H).fill(0); this.hollow = {};
       this.pend = {}; this.cans = []; this.P = []; this.left = OVERTIME; this.drops = [];
     }
 
@@ -146,12 +150,13 @@
       const s = this.seats.find(s => s.k === k);
       if (s && this.ph === PH.LOBBY && !this.seats.some(o => o !== s && o.ch === ch)) s.ch = ch;
     }
-    input(k, dir, count) {
+    /* sel: gewünschte Dosenart, 0 normal, 1 Sprudelbombe, 2 Klebelimo */
+    input(k, dir, count, use, sel) {
       const i = this.seats.findIndex(s => s.k === k), p = this.P[i];
       if (i < 0) return;
       const s = this.seats[i];
-      if (p) { p.in = dir >= 0 && dir <= 4 ? dir | 0 : 0; if (s.cnt !== undefined && count !== s.cnt) p.put = 5; }
-      s.cnt = count;
+      if (p) { p.sel = sel === 1 || sel === 2 ? sel : 0; p.in = dir >= 0 && dir <= 4 ? dir | 0 : 0; if (s.cnt !== undefined && count !== s.cnt) p.put = 5; if (s.use !== undefined && use !== s.use) p.use = 8; }
+      s.cnt = count; s.use = use;
     }
 
     start() {
@@ -178,7 +183,7 @@
       this.P = this.seats.map((seat, i) => {
         const j = s.indexOf(order[i]);
         return { x: j % W, y: Math.floor(j / W), dir: 3, alive: true, mv: false, sh: 0, slow: 0, inv: 0,
-          cans: 1, range: 2, speed: 0, in: 0, put: 0, glide: 0, tp: false, think: i, plan: null };
+          cans: 1, range: 2, speed: 0, stock: [0, 0, 0], sel: 0, tool: 0, in: 0, put: 0, use: 0, glide: 0, tp: false, think: i, plan: null };
       });
       this.round++; this.win = -1; this.ph = PH.READY; this.pt = 0;
     }
@@ -227,7 +232,7 @@
         for (let i = 0; i < W * H; i++) if (this.canPlace(i % W, Math.floor(i / W))) free.push(i);
         if (free.length) {
           const i = free[Math.floor(this.rnd() * free.length)];
-          this.cans.push({ x: i % W, y: Math.floor(i / W), fuse: 50, r: 2 + Math.min(5, Math.floor(over / 300)), o: -1, hop: 0 });
+          this.cans.push({ x: i % W, y: Math.floor(i / W), fuse: 50, r: 2 + Math.min(5, Math.floor(over / 300)), o: -1, hop: 0, k: 0 });
         }
       }
     }
@@ -238,6 +243,7 @@
 
     physics() {
       const s = MAPS[this.m].s;
+      for (let i = 0; i < this.z.length; i++) if (this.z[i] > 0) this.z[i]--;
       // Schaum versickert, danach liegen Extras frei
       for (let i = 0; i < this.f.length; i++) if (this.f[i] > 0 && --this.f[i] === 0) {
         if (this.g[i] === 'x') this.g[i] = this.pend[i] || '.';
@@ -257,9 +263,12 @@
         if (p.put > 0) {
           p.put--;
           if (this.ph === PH.PLAY && this.cans.filter(k => k.o === i).length < p.cans && this.canPlace(x, y)) {
-            this.cans.push({ x, y, fuse: FUSE, r: p.range, o: i, hop: 0 }); p.put = 0;
+            const kind = p.stock[p.sel] > 0 ? p.sel : 0; // leerer Vorrat: normale Dose
+            this.cans.push({ x, y, fuse: FUSE, r: kind === 1 ? Math.max(3, p.range) : p.range, o: i, hop: 0, k: kind }); p.put = 0;
+            if (kind) p.stock[kind]--;
           }
         }
+        if (p.use > 0) { p.use--; if (this.ph === PH.PLAY && this.useTool(p, i)) { p.use = 0; p.tool = 0; } }
         this.collect(p, i, at(Math.round(p.x), Math.round(p.y)));
       });
       // Dosen auf dem Band wandern mit
@@ -281,19 +290,48 @@
         if (p.sh) { p.sh = 0; p.inv = 45; } else p.alive = false;
       }
     }
+    /* Dose, die der Strohhalm erreicht: auf dem eigenen Feld oder bis zu zwei Felder in Blickrichtung */
+    strawTarget(p, i) {
+      const x = Math.round(p.x), y = Math.round(p.y);
+      for (let k = 0; k < 3; k++) {
+        const a = x + DX[p.dir] * k, b = y + DY[p.dir] * k, c = this.cans.find(c => c.x === a && c.y === b);
+        if (c) return c.o !== i ? c : null;
+        if (k && solid(this, a, b)) return null;
+      }
+      return null;
+    }
+    /* Liefert false, wenn gerade nichts passiert ist: Dann bleibt das Hilfsmittel erhalten */
+    useTool(p, i) {
+      if (p.tool === 1) {
+        const c = this.strawTarget(p, i); if (!c) return false;
+        this.cans.splice(this.cans.indexOf(c), 1); return true;
+      }
+      if (p.tool === 2) {
+        const x = Math.round(p.x) - DX[p.dir], y = Math.round(p.y) - DY[p.dir];
+        if (!inside(x, y)) return false;
+        const c = at(x, y);
+        if (!this.canPlace(x, y) || this.g[c] !== '.' || this.f[c] > 0) return false;
+        if (this.P.some(o => o.alive && Math.abs(o.x - x) < 0.8 && Math.abs(o.y - y) < 0.8)) return false;
+        this.g[c] = 'c'; this.hollow[c] = true; return true;
+      }
+      return false;
+    }
     burst(can, pop) {
+      const through = can.k === 1, sticky = can.k === 2; // Sprudelbombe schießt durch Kisten
       const s = MAPS[this.m].s;
       const wet = (x, y) => {
         if (!inside(x, y)) return false;
         const i = at(x, y);
         if (s[i] === '#') return false;
         const g = this.g[i];
-        if (g === 'x') { this.f[i] = SPRAY; return false; }
+        if (sticky) this.z[i] = SPRAY + MUD;
+        if (g === 'x') { this.f[i] = SPRAY; return through; }
         if (g === 'c') {
           this.g[i] = 'x'; this.f[i] = SPRAY;
-          const r = this.rnd();
-          this.pend[i] = r < 0.12 ? 'D' : r < 0.24 ? 'P' : r < 0.32 ? 'Z' : r < 0.36 ? 'S' : r < 0.39 ? 'E' : '.';
-          return false;
+          let r = this.rnd();
+          const hit = this.hollow[i] ? null : LOOT.find(l => (r -= l[1]) < 0); // gestapelte Kisten sind leer
+          this.pend[i] = hit ? hit[0] : '.'; delete this.hollow[i];
+          return through;
         }
         if (g !== '.') this.g[i] = '.';
         this.f[i] = SPRAY;
@@ -306,20 +344,25 @@
     }
     collect(p, i, c) {
       const g = this.g[c];
-      if (!'DPZSE'.includes(g)) return;
+      if (!ITEMS.includes(g)) return;
       this.g[c] = '.';
       if (g === 'D') p.cans = Math.min(6, p.cans + 1);
       if (g === 'P') p.range = Math.min(8, p.range + 1);
       if (g === 'Z') p.speed = Math.min(5, p.speed + 1);
       if (g === 'S') p.sh = 1;
+      if (g === 'B') p.stock[1] = Math.min(STOCK, p.stock[1] + 1);
+      if (g === 'L') p.stock[2] = Math.min(STOCK, p.stock[2] + 1);
+      if (g === 'H') p.tool = 1;
+      if (g === 'K') p.tool = 2;
       if (g === 'E') this.P.forEach((o, j) => { if (j !== i && o.alive) o.slow = 4 * TPS; });
     }
 
     snap() {
-      return { v: 1, q: this.t, ph: this.ph, pt: this.pt, m: this.m, l: this.left, w: this.win, rd: this.round,
+      return { v: 2, q: this.t, ph: this.ph, pt: this.pt, m: this.m, l: this.left, w: this.win, rd: this.round,
         o: this.opts, g: this.g.join(''), f: this.f.map(n => n.toString(36)).join(''),
-        c: this.cans.map(c => [c.x, c.y, c.fuse, c.o]),
-        p: this.P.map(p => [Math.round(p.x * 100), Math.round(p.y * 100), p.dir, +p.alive, +p.mv, p.sh, p.slow, p.inv, p.cans, p.range, p.speed]),
+        z: this.z.map(n => n > 40 ? 2 : n > 0 ? 1 : 0).join(''),
+        c: this.cans.map(c => [c.x, c.y, c.fuse, c.o, c.k]),
+        p: this.P.map(p => [Math.round(p.x * 100), Math.round(p.y * 100), p.dir, +p.alive, +p.mv, p.sh, p.slow, p.inv, p.cans, p.range, p.speed, p.stock[1], p.tool, p.stock[2]]),
         s: this.seats.map(s => [s.k, s.n, s.ch, s.bot ? 1 : s.gone ? 2 : 0, s.w]) };
     }
   }
@@ -328,14 +371,14 @@
   /* Für jedes Feld: Zeitpunkte, zu denen dort Schaum steht (in Ticks ab jetzt) */
   function danger(G, extra) {
     const z = Array(W * H).fill(null).map(() => []);
-    const cans = G.cans.concat(extra || []).map(c => ({ x: c.x, y: c.y, r: c.r, t: c.fuse }));
+    const cans = G.cans.concat(extra || []).map(c => ({ x: c.x, y: c.y, r: c.r, k: c.k, t: c.fuse }));
     const reach = c => {
       const out = [at(c.x, c.y)];
       for (let d = 1; d < 5; d++) for (let k = 1; k <= c.r; k++) {
         const x = c.x + DX[d] * k, y = c.y + DY[d] * k;
         if (!inside(x, y) || MAPS[G.m].s[at(x, y)] === '#') break;
         out.push(at(x, y));
-        if (G.g[at(x, y)] === 'c' || G.g[at(x, y)] === 'x') break;
+        if (c.k !== 1 && (G.g[at(x, y)] === 'c' || G.g[at(x, y)] === 'x')) break;
       }
       return out;
     };
@@ -349,12 +392,12 @@
     return z;
   }
   function paths(G, p, z) {
-    const step = TPS / speedOf(p), s0 = at(Math.round(p.x), Math.round(p.y));
+    const pace = TPS / speedOf(p), s0 = at(Math.round(p.x), Math.round(p.y));
     const from = {}, time = { [s0]: 0 }, q = [s0];
     from[s0] = -1;
     const hit = (i, a, b) => z[i].some(t => b > t - 3 && a < t + SPRAY + 3);
     while (q.length) {
-      const i = q.shift(), x = i % W, y = Math.floor(i / W);
+      const i = q.shift(), step = pace * (G.z[i] > 0 ? 2 : 1), x = i % W, y = Math.floor(i / W);
       for (let d = 1; d < 5; d++) {
         const nx = x + DX[d], ny = y + DY[d], j = at(nx, ny);
         if (!inside(nx, ny) || j in from || solid(G, nx, ny)) continue;
@@ -376,9 +419,16 @@
     return b;
   };
   function bot(G, p, me) {
+    p.sel = p.stock[1] ? 1 : p.stock[2] ? 2 : 0;
+    const reach = p.sel === 1 ? Math.max(3, p.range) : p.range;
     const x = Math.round(p.x), y = Math.round(p.y), here = at(x, y);
     const z = danger(G), safe = i => !z[i].length;
     const mid = Math.abs(p.x - x) + Math.abs(p.y - y) < 0.15;
+    if (p.tool === 1 && !safe(here) && G.strawTarget(p, me)) p.use = 1;
+    if (p.tool === 2 && safe(here) && G.rnd() < 0.05) {
+      const near = G.P.some((o, i) => i !== me && o.alive && [1, 2, 3].some(k => Math.round(o.x) === x - DX[p.dir] * k && Math.round(o.y) === y - DY[p.dir] * k));
+      if (near) p.use = 1;
+    }
     if (--p.think <= 0 || (mid && !safe(here))) {
       p.think = 5 + Math.floor(G.rnd() * 5);
       const w = paths(G, p, z);
@@ -389,24 +439,24 @@
       else {
         const useful = i => {
           let v = 0;
-          for (let d = 1; d < 5; d++) for (let k = 1; k <= p.range; k++) {
+          for (let d = 1; d < 5; d++) for (let k = 1; k <= reach; k++) {
             const a = i % W + DX[d] * k, b = Math.floor(i / W) + DY[d] * k;
             if (!inside(a, b) || MAPS[G.m].s[at(a, b)] === '#') break;
             if (foes.includes(at(a, b))) v += 4;
-            if (G.g[at(a, b)] === 'c') { v++; break; }
+            if (G.g[at(a, b)] === 'c') { v++; if (p.sel !== 1) break; }
           }
           return foes.includes(i) ? v + 4 : v;
         };
         const mine = G.cans.filter(c => c.o === me).length;
         const val = mine < p.cans && plain(here) ? useful(here) : 0;
         if (val > 0 && G.canPlace(x, y) && G.rnd() < (val > 3 ? 0.8 : 0.55)) {
-          const z2 = danger(G, [{ x, y, r: p.range, fuse: FUSE }]);
+          const z2 = danger(G, [{ x, y, r: reach, k: p.sel, fuse: FUSE }]);
           const w2 = paths(G, p, z2);
           const out = nearest(w2, i => !z2[i].length && i !== here && plain(i));
           if (out >= 0 && w2.time[out] < FUSE - 22) { p.put = 2; p.plan = trail(w2, out); p.think = 6; goal = -2; }
         }
         if (goal === -1) {
-          goal = nearest(w, i => safe(i) && i !== here && 'DPZSE'.includes(G.g[i]) && w.time[i] < 90);
+          goal = nearest(w, i => safe(i) && i !== here && ITEMS.includes(G.g[i]) && w.time[i] < 90);
           if (goal < 0 && mine < p.cans) goal = nearest(w, i => safe(i) && i !== here && plain(i) && useful(i) > 0);
           if (goal < 0 && val === 0) { // auf den nächsten Gegner zugehen
             let best = 1e9;
@@ -434,6 +484,6 @@
     } else if (BELT[MAPS[G.m].s[here]]) p.think = Math.min(p.think, 1);
   }
 
-  const api = { W, H, TPS, FUSE, SPRAY, PH, MAPS, MAX_SEATS, BELT, DX, DY, at, solid, move, walk, Game };
+  const api = { W, H, TPS, FUSE, SPRAY, ITEMS, PH, MAPS, MAX_SEATS, BELT, DX, DY, at, solid, move, walk, Game };
   if (typeof module !== 'undefined') module.exports = api; else root.Sim = api;
 })(typeof self !== 'undefined' ? self : this);
