@@ -4,10 +4,15 @@
   'use strict';
   const PRE = 'brausealarm-v2-';
   const opt = () => root.BRAUSE_PEER ? Object.assign({ debug: 0 }, root.BRAUSE_PEER) : { debug: 0 };
-  function code() {
-    const a = 'abcdefghjkmnpqrstuvwxyz23456789', r = crypto.getRandomValues(new Uint8Array(8));
-    return Array.from(r, v => a[v % a.length]).join('');
+  // Ohne leicht verwechselbare Zeichen (I, L, O, 0, 1), damit man Codes auch vorlesen kann
+  const ABC = 'abcdefghjkmnpqrstuvwxyz23456789';
+  function code(n) {
+    let s = '';
+    while (s.length < (n || 6)) { const v = crypto.getRandomValues(new Uint8Array(1))[0]; if (v < 248) s += ABC[v % 31]; }
+    return s;
   }
+  /* Eingetippten Code vereinheitlichen, leer heißt ungültig */
+  function read(t) { const s = String(t).toLowerCase().replace(/[^a-z0-9]/g, ''); return s.length === 6 && [...s].every(c => ABC.includes(c)) ? s : ''; }
   const parse = d => d && typeof d === 'object' ? d : null;
 
   function host(id, cb) {
@@ -54,16 +59,16 @@
     peer.on('error', e => { why = e.type; if (e.type === 'browser-incompatible') cb.fail('Dieser Browser unterstützt keine Direktverbindung.'); });
     const watch = setInterval(() => {
       const now = Date.now(), quiet = now - (last || t0);
-      if (quiet > 25000) {
+      if (quiet > (!last && why === 'peer-unavailable' ? 9000 : 25000)) {
         cb.fail(last ? 'Der Raum ist zu. Der Gastgeber ist nicht mehr da.'
-          : why === 'peer-unavailable' ? 'Diesen Raum gibt es gerade nicht. Der Gastgeber muss das Spiel geöffnet haben.'
+          : why === 'peer-unavailable' ? 'Zu diesem Code gibt es gerade keinen Raum. Prüf den Code und ob der Gastgeber das Spiel noch offen hat.'
           : 'Es kam keine Verbindung zustande. Versuch es in einem anderen Netz, zum Beispiel WLAN statt Mobilfunk.');
-      } else if (quiet > 4000) { cb.quiet(); if (now - again > 7000) dial(); }
+      } else if (quiet > 4000) { cb.quiet(); if (now - again > (last ? 7000 : 4000)) dial(); }
     }, 1000);
     return {
       send(d) { if (conn && conn.open) conn.send(d); },
       close() { dead = true; clearInterval(watch); peer.destroy(); }
     };
   }
-  root.Net = { code, host, join };
+  root.Net = { code, read, host, join };
 })(self);

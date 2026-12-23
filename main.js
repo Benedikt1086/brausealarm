@@ -8,7 +8,7 @@
     get(s, k) { try { return self[s].getItem('brausealarm-' + k); } catch (e) { return null; } },
     set(s, k, v) { try { self[s].setItem('brausealarm-' + k, v); } catch (e) { /* ohne Speicher geht es auch */ } }
   };
-  const pid = keep.get('sessionStorage', 'pid') || Net.code(); keep.set('sessionStorage', 'pid', pid);
+  const pid = keep.get('sessionStorage', 'pid') || Net.code(12); keep.set('sessionStorage', 'pid', pid);
   const clean = s => String(s ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069]/g, '').trim().slice(0, 14);
 
   let role = null;          // 'host' | 'guest' | null
@@ -38,12 +38,6 @@
     const li = document.createElement('li'), c = document.createElement('canvas'), d = document.createElement('div'), b = document.createElement('strong'); c.width = c.height = 88;
     Art.item(c.getContext('2d'), 44, 44, 100, k, 0); b.textContent = n; d.append(b, tx); li.append(c, d); $('items').append(li);
   }
-  const linkCode = () => (/^#raum-([a-z0-9]{4,16})$/.exec(location.hash) || [])[1] || '';
-  function homeMode() {
-    const c = linkCode();
-    $('invited').hidden = !c; $('go-join').hidden = !c; $('go-host').className = c ? 'btn ghost' : 'btn main';
-  }
-  addEventListener('hashchange', () => { if (!role) homeMode(); });
   const myName = () => { const n = clean(name.value) || Art.CHARS[myChar].name; keep.set('localStorage', 'name', clean(name.value)); return n; };
   let nick = '';
 
@@ -61,11 +55,10 @@
     G.opts.b = live ? 0 : 3; G.join(pid, nick, myChar); room = '';
     if (live) {
       room = id || Net.code(); keep.set('sessionStorage', 'host', room);
-      history.replaceState(null, '', '#raum-' + room);
-      $('link').value = location.href; $('state').textContent = 'Raum wird geöffnet …';
+      $('room').textContent = room.toUpperCase(); $('state').textContent = 'Raum wird geöffnet …';
       const who = new Map();
       net = Net.host(room, {
-        open() { $('state').textContent = 'Raum ist offen. Schick den Link an deine Freunde.'; },
+        open() { $('state').textContent = 'Raum ist offen. Gib deinen Freunden den Code.'; },
         msg(c, d) {
           if (!G) return;
           const k = clean(d.k); if (!k || k === pid) return;
@@ -83,7 +76,7 @@
   }
   function joinRoom(id) {
     Sound.start(); nick = myName(); role = 'guest'; online = true; room = id; got = 0;
-    $('link').value = location.href; $('state').textContent = 'Verbinde mit dem Raum …';
+    keep.set('sessionStorage', 'code', id); $('room').textContent = id.toUpperCase(); $('state').textContent = 'Verbinde mit dem Raum …';
     net = Net.join(id, {
       open() { sendInput(true); },
       msg(d) { if (valid(d) && (!snap || d.q > snap.q || d.q < snap.q - 90)) { got = Date.now(); note(''); take(d); } },
@@ -95,8 +88,7 @@
   function quit() {
     clock(false); if (net) net.close();
     if (role === 'host') keep.set('sessionStorage', 'host', '');
-    if (role === 'host' && room) history.replaceState(null, '', location.pathname + location.search);
-    net = null; G = null; role = null; snap = prev = null; view = null; room = ''; Sound.music(-1); homeMode(); show('home');
+    net = null; G = null; role = null; snap = prev = null; view = null; room = ''; Sound.music(-1); show('home');
   }
   /* Schnappschüsse kommen von einem anderen Rechner und werden deshalb geprüft */
   function valid(d) {
@@ -195,8 +187,11 @@
 
   $('go-host').onclick = () => openRoom(true);
   $('go-solo').onclick = () => openRoom(false);
-  $('go-join').onclick = () => joinRoom(linkCode());
-  name.addEventListener('keydown', e => { if (e.key === 'Enter') (linkCode() ? $('go-join') : $('go-host')).click(); });
+  const codeBox = $('code'); codeBox.value = (keep.get('sessionStorage', 'code') || '').toUpperCase();
+  $('join').onsubmit = e => {
+    e.preventDefault(); const c = Net.read(codeBox.value);
+    if (c) joinRoom(c); else { note('Der Code hat sechs Zeichen, ohne I, L, O, 0 und 1. Schau noch einmal nach.'); codeBox.focus(); }
+  };
   document.querySelectorAll('.leave').forEach(b => {
     let t; const label = b.textContent;
     b.onclick = () => {
@@ -205,8 +200,8 @@
     };
   });
   $('copy').onclick = async () => {
-    try { await navigator.clipboard.writeText($('link').value); note('Link kopiert.'); }
-    catch (e) { $('link').focus(); $('link').select(); note('Bitte den markierten Link von Hand kopieren.'); }
+    try { await navigator.clipboard.writeText($('room').textContent); note('Code kopiert.'); }
+    catch (e) { note('Kopieren klappt hier nicht. Bitte den Code abschreiben.'); }
   };
   $('start').onclick = () => { Sound.start(); if (!G.start()) note('Es braucht mindestens zwei: Warte auf Freunde oder stell Computergegner ein.'); };
   $('again').onclick = () => { if (G) G.toLobby(); };
@@ -400,9 +395,9 @@
   function label(s, x, y, size, c) { g.font = `900 ${size}px Grandstander, sans-serif`; g.lineWidth = size * .22; g.strokeStyle = Art.INK; g.strokeText(s, x, y); g.fillStyle = c || '#fff'; g.fillText(s, x, y); }
 
   // Vorschau ohne Netzwerkzugriff: nur die Übungsrunde anbieten
-  if (document.documentElement.dataset.preview !== undefined) { $('go-host').disabled = true; $('go-host').textContent = 'Online erst auf deiner Internetadresse'; }
-  homeMode(); show('home');
+  if (document.documentElement.dataset.preview !== undefined) { $('go-host').disabled = $('go-join').disabled = codeBox.disabled = true; $('go-host').textContent = 'Online erst auf deiner Internetadresse'; }
+  show('home');
   // Gastgeber hat neu geladen: denselben Raum wieder öffnen
-  if (linkCode() && keep.get('sessionStorage', 'host') === linkCode()) openRoom(true, linkCode());
+  const old = Net.read(keep.get('sessionStorage', 'host') || ''); if (old) openRoom(true, old);
   requestAnimationFrame(frame);
 })();

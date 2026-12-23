@@ -1,6 +1,6 @@
 # Brausealarm
 
-Schaumschlacht im Browser für bis zu vier Freunde. Eine Person öffnet einen Raum und verschickt den Link.
+Schaumschlacht im Browser für bis zu vier Freunde. Eine Person öffnet einen Raum und gibt den sechsstelligen Code weiter. Die anderen öffnen dieselbe Seite und tippen ihn ein.
 
 ## Hochladen
 Alle Dateien dieses Ordners zusammen auf einen Webspace mit https legen und `index.html` öffnen. Es braucht weder Datenbank noch Installation.
