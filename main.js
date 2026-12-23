@@ -266,6 +266,7 @@
     hud(s);
   }
   function spray(i, crate) {
+    if (V) { if (!calm) V.spray(i % W, Math.floor(i / W), crate); return; }
     if (calm || bits.length > 260) return;
     const x = i % W, y = Math.floor(i / W);
     for (let k = 0; k < (crate ? 7 : 2); k++) bits.push({ x, y, a: Math.random() * 7, v: 1 + Math.random() * 3, z: 0, vz: 2 + Math.random() * 3, t: 0, c: crate ? [Art.THEMES[snap.m].box, '#fff', '#ffe066'][k % 3] : '#fff', r: crate ? .08 : .05 });
@@ -304,12 +305,14 @@
   }
 
   /* ---------- Darstellung ---------- */
-  const cv = $('arena'), g = cv.getContext('2d'); let T = 40, back = null, backM = -1; const cache = new Map();
+  const cv = $('arena'); let g = cv.getContext('2d'); let T = 40, back = null, backM = -1; const cache = new Map();
   const FR = .5;
+  let sharp = 3, slow = 0; // Schärfe: wird auf langsamen Geräten von selbst verringert
   function resize() {
-    const b = $('stage').getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1);
+    if (V) return fit3d();
+    const b = $('stage').getBoundingClientRect(), d = Math.min(sharp, devicePixelRatio || 1);
     const t = Math.floor(Math.min(b.width / (W + 2 * FR), b.height / (H + 2 * FR + .15)) * d); if (t < 4) return;
-    if (t === T && back) return;
+    if (t === T && back) { if (Math.abs($('hall').clientWidth * Math.min(1.5, devicePixelRatio || 1) - $('hall').width) > 2) back = null; return; }
     T = t; cv.width = Math.round((W + 2 * FR) * T); cv.height = Math.round((H + 2 * FR + .15) * T); cv.style.width = cv.width / d + 'px'; cv.style.height = cv.height / d + 'px'; back = null; cache.clear();
   }
   new ResizeObserver(() => { if (shown === 'play') resize(); }).observe($('stage'));
@@ -321,24 +324,28 @@
   }
   function backdrop(m) {
     back = document.createElement('canvas'); back.width = cv.width; back.height = cv.height; backM = m;
-    const h = back.getContext('2d'), th = Art.THEMES[m], w = cv.width, e = cv.height;
-    h.fillStyle = Art.INK; h.beginPath(); h.roundRect(0, 0, w, e, T * .5); h.fill();
-    h.fillStyle = th.edge; h.beginPath(); h.roundRect(T * .07, T * .07, w - T * .14, e - T * .22, T * .44); h.fill();
-    // Rohrleitung als Rahmen
-    h.strokeStyle = th.wallD; h.lineWidth = T * .22; h.beginPath(); h.roundRect(T * .26, T * .27, w - T * .52, e - T * .64, T * .22); h.stroke(); h.strokeStyle = th.wall; h.lineWidth = T * .12; h.stroke();
+    const h = back.getContext('2d'), w = cv.width, e = cv.height, box = $('play').getBoundingClientRect();
+    Art.hall($('hall'), m, box.width, box.height, Math.min(1.5, devicePixelRatio || 1));
+    Art.frame(h, m, w, e, T);
     h.save(); h.translate(FR * T, FR * T); Art.floor(h, m, T); h.restore();
   }
   let ft = performance.now();
   function frame(now) {
     requestAnimationFrame(frame);
     const dt = Math.min(.05, (now - ft) / 1000); ft = now;
-    if (shown === 'home') { Art.poster($('poster'), calm ? 1 : now / 1000); return; }
+    if (shown === 'home') {
+      Art.poster($('poster'), calm ? 1 : now / 1000, !!V);
+      if (V) { const b = $('poster').parentNode; V.mount(b); V.poster(now / 1000, b.clientWidth, b.clientHeight, calm); }
+      return;
+    }
     if (shown !== 'play' || !snap || !view || !snap.F) return;
     draw(now / 1000, dt);
+    if (V) return;
+    slow = Math.max(0, slow + (dt > 1 / 38 ? 1 : -.5));
+    if (slow > 50 && sharp > 1) { slow = 0; sharp = Math.max(1, Math.min(sharp, devicePixelRatio || 1) - .5); resize(); }
   }
   function draw(t, dt) {
     const s = snap, M = MAPS[s.m], me = s.s.findIndex(q => q[0] === pid);
-    if (!back || backM !== s.m) backdrop(s.m);
     s.p.forEach((p, i) => {
       const v = view.p[i] || (view.p[i] = { x: p[0] / 100, y: p[1] / 100 }), x = p[0] / 100, y = p[1] / 100;
       if (Math.abs(v.x - x) + Math.abs(v.y - y) > 1.6) { v.x = x; v.y = y; v.glide = 0; }
@@ -354,6 +361,8 @@
       const i = old.findIndex(o => o && o.o === c[3] && Math.abs(o.x - c[0]) + Math.abs(o.y - c[1]) < 1.3), o = i < 0 ? { x: c[0], y: c[1], o: c[3] } : old[i]; if (i >= 0) old[i] = null;
       const q = 1 - Math.exp(-10 * dt); o.x += (c[0] - o.x) * q; o.y += (c[1] - o.y) * q; o.f = c[2]; o.k = c[4]; return o;
     });
+    if (V) { V.mount($('play'), $('play').firstChild); V.frame(s, view, t, dt, me, outT, calm); if (V) overlay(s, me); return; }
+    if (!back || backM !== s.m) backdrop(s.m);
     g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, cv.width, cv.height); g.drawImage(back, 0, 0);
     shake = Math.max(0, shake - dt * .5);
     g.translate(FR * T + Math.sin(t * 90) * shake * T * .5, FR * T + Math.cos(t * 77) * shake * T * .5);
@@ -377,6 +386,7 @@
       g.globalAlpha = Math.min(1, (1 - k) * 3); Art.hero(g, x, y, T * .85, s.s[i][2], { t, sad: true });
       g.strokeStyle = 'rgba(255,255,255,.9)'; g.fillStyle = 'rgba(190,235,255,.28)'; g.lineWidth = T * .04; g.beginPath(); g.arc(x, y - T * .4, T * .62, 0, 7); g.fill(); g.stroke(); g.globalAlpha = 1;
     });
+    if (!calm) Art.steam(g, s.m, T, t);
     bits = bits.filter(b => (b.t += dt) < .8);
     for (const b of bits) { b.vz -= 9 * dt; b.z = Math.max(0, b.z + b.vz * dt); g.globalAlpha = 1 - b.t / .8; g.fillStyle = b.c; g.beginPath(); g.arc((b.x + .5 + Math.cos(b.a) * b.v * b.t * .5) * T, (b.y + .5 + Math.sin(b.a) * b.v * b.t * .5 - b.z) * T, b.r * T, 0, 7); g.fill(); } g.globalAlpha = 1;
     // Namen und Markierung der eigenen Figur
@@ -386,12 +396,46 @@
       if (s.ph === PH.READY) label(i === me ? 'Du' : clean(s.s[i][1]), Math.max(T * 1.2, Math.min((W - 1.2) * T, x)), Math.max(T * -.1, y), T * .4);
       else { g.fillStyle = '#fff'; g.strokeStyle = Art.INK; g.lineWidth = T * .07; g.beginPath(); g.moveTo(x - T * .13, y - T * .12); g.lineTo(x + T * .13, y - T * .12); g.lineTo(x, y + T * .05); g.closePath(); g.stroke(); g.fill(); }
     });
-    if (s.ph === PH.READY) {
-      const w = W * T, k = 3 - Math.floor(s.pt / 30); g.fillStyle = 'rgba(42,20,48,.72)'; g.fillRect(-FR * T, H * T * .5 - T * 2.1, w + T * 2 * FR, T * 4.2);
-      label(M.name, w / 2, H * T / 2 - T * 1.35, T * .95); label(String(Math.max(1, k)), w / 2, H * T / 2 + T * .15, T * 2, '#ffd23c'); label(M.hint, w / 2, H * T / 2 + T * 1.6, T * .46);
-    } else if (s.ph === PH.PLAY && s.pt < 24 && s.l > 0) label('Los!', W * T / 2, H * T / 2, T * 2.2, '#ffd23c');
-    if (s.ph === PH.PLAY && s.l <= 0 && s.l > -75) label('Überdruck! Es regnet Dosen.', W * T / 2, H * T / 2, T * .95, '#ffd23c');
+    banner(s, W * T / 2, H * T / 2, T);
   }
+  /* Große Einblendungen, für beide Ansichten; U ist die Größe eines Feldes */
+  function banner(s, x, y, U) {
+    const M = MAPS[s.m], h = (W / 2 + .2) * U;
+    if (s.ph === PH.READY) {
+      for (const [c, k] of [[Art.INK, 0], [Art.THEMES[s.m].edge, .15]]) { g.fillStyle = c; g.beginPath(); g.moveTo(x - h, y - U * (2.05 - k)); g.lineTo(x + h, y - U * (2.3 - k)); g.lineTo(x + h, y + U * (2.15 - k)); g.lineTo(x - h, y + U * (2.35 - k)); g.fill(); }
+      label(M.name, x, y - U * 1.35, U * .95); label(String(Math.max(1, 3 - Math.floor(s.pt / 30))), x, y + U * .15, U * 2, '#ffd23c'); label(M.hint, x, y + U * 1.6, U * .46);
+    } else if (s.ph === PH.PLAY && s.pt < 24 && s.l > 0) label('Los!', x, y, U * 2.2, '#ffd23c');
+    if (s.ph === PH.PLAY && s.l <= 0 && s.l > -75) label('Überdruck! Es regnet Dosen.', x, y, U * .95, '#ffd23c');
+  }
+
+  /* ---------- 3D-Ansicht ---------- */
+  let V = null, box = null; const over = $('over'), og = over.getContext('2d');
+  const flatWish = () => keep.get('localStorage', 'flach') === '1';
+  function fit3d() {
+    const p = $('play').getBoundingClientRect(), b = $('stage').getBoundingClientRect(), d = Math.min(2, devicePixelRatio || 1); if (!p.width || b.height < 10) return;
+    V.layout(p, b); box = { x: b.left - p.left + b.width / 2, y: b.top - p.top + b.height / 2, U: Math.min(b.width / 16, b.height / 11.5) };
+    over.width = Math.round(p.width * d); over.height = Math.round(p.height * d);
+  }
+  function overlay(s, me) {
+    if (!box) fit3d(); if (!box) return;
+    const d = over.width / V.playRect.width, was = g; og.setTransform(1, 0, 0, 1, 0, 0); og.clearRect(0, 0, over.width, over.height); og.setTransform(d, 0, 0, d, 0, 0); g = og; g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round';
+    banner(s, box.x, box.y, box.U);
+    if (s.ph === PH.READY) s.p.forEach((p, i) => { const [x, y] = V.screen(view.p[i].x, 1.75, view.p[i].y); label(i === me ? 'Du' : clean(s.s[i][1]), Math.max(box.U * 1.4, Math.min(V.playRect.width - box.U * 1.4, x)), y, Math.max(13, box.U * .4)); });
+    g = was;
+  }
+  let flatPortrait = Art.portrait;
+  function use3d(on) {
+    if (on && !V && self.View3D) {
+      try { V = new View3D(); V.el.addEventListener('webglcontextlost', () => use3d(false)); V.onslow = () => { $('opt-g').value = '1'; use3d(false); note('Dein Gerät ist für 3D zu langsam, deshalb siehst du jetzt die flache Ansicht.'); }; } catch (e) { V = null; }
+    } else if (!on && V) { V.el.remove(); V.r.dispose(); V = null; }
+    self.brauseView = V; Art.portrait = V ? (c, ch, o) => V.portrait(c, ch, o) : flatPortrait;
+    document.body.classList.toggle('three', !!V); back = null; sig = hudSig = '';
+    for (const f of ['fruits', 'fruits2']) for (const b of $(f).children) Art.portrait(b.firstChild, +b.dataset.c, { t: .2 });
+    if (snap && shown === 'lobby') drawLobby(); if (snap && shown === 'play') hud(snap); if (shown === 'play') resize();
+  }
+  $('opt-g').value = flatWish() ? '1' : '0';
+  $('opt-g').onchange = e => { keep.set('localStorage', 'flach', e.target.value); use3d(e.target.value === '0'); if (e.target.value === '0' && !V) note('Dieses Gerät unterstützt die 3D-Ansicht nicht.'); };
+  if (self.View3D) { if (!flatWish()) use3d(true); } else addEventListener('view3d', () => { if (!flatWish()) use3d(true); }, { once: true });
   function label(s, x, y, size, c) { g.font = `900 ${size}px Grandstander, sans-serif`; g.lineWidth = size * .22; g.strokeStyle = Art.INK; g.strokeText(s, x, y); g.fillStyle = c || '#fff'; g.fillText(s, x, y); }
 
   // Vorschau ohne Netzwerkzugriff: nur die Übungsrunde anbieten

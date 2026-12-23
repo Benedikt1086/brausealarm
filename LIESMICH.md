@@ -11,6 +11,6 @@ Alle Dateien dieses Ordners zusammen auf einen Webspace mit https legen und `ind
 - In manchen Netzen (Firmen, Schulen, Mobilfunk) kann die Verbindung blockiert sein.
 
 ## Dateien
-`sim.js` Spielregeln und Arenen, `art.js` Grafik, `audio.js` Musik und Geräusche, `net.js` Verbindung, `main.js` Oberfläche.
+`sim.js` Spielregeln und Arenen, `view3d.js` 3D-Ansicht, `art.js` flache Ansicht und Muster, `audio.js` Musik und Geräusche, `net.js` Verbindung, `main.js` Oberfläche.
 
-PeerJS steht unter MIT-Lizenz, die Schrift Grandstander unter der SIL Open Font License.
+PeerJS und Three.js stehen unter MIT-Lizenz, die Schrift Grandstander unter der SIL Open Font License.
